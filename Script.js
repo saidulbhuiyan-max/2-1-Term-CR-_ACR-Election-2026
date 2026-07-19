@@ -1,3 +1,18 @@
+// ===== FIREBASE SETUP =====
+const firebaseConfig = {
+  apiKey: "AIzaSyD6o-x1jbn0TyGc29NeIf_pqVIBYx0rR7g",
+  authDomain: "vote-casting-project.firebaseapp.com",
+  databaseURL: "https://vote-casting-project-default-rtdb.firebaseio.com",
+  projectId: "vote-casting-project",
+  storageBucket: "vote-casting-project.firebasestorage.app",
+  messagingSenderId: "520885344110",
+  appId: "1:520885344110:web:eb1ef1c1c78cf3dff9137f"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const votesRef = db.ref('votes');
+
 // ===== 32 STUDENTS WITH REAL DATA =====
 const STUDENTS = [
     { id: '251802', password: 'pass959', name: 'MD. SABBIN AHMED SANDO'},
@@ -34,9 +49,8 @@ const STUDENTS = [
     { id: '241822', password: 'pass670', name: 'DIGANTA DAS TONOY'}
 ];
 
-// All students are candidates - Show names only for voting
-const CANDIDATES = STUDENTS.map(s => ({ 
-    id: s.id, 
+const CANDIDATES = STUDENTS.map(s => ({
+    id: s.id,
     name: s.name,
     bg: s.bg,
     home: s.home
@@ -46,24 +60,40 @@ const CANDIDATES = STUDENTS.map(s => ({
 let currentUser = null;
 let selectedCR = null;
 let selectedACR = null;
+let currentVotesData = null; // local cache of latest data from Firebase
 
 // ===== SECURE INITIALIZATION =====
 function initializeSystem() {
-    if (!localStorage.getItem('votes')) {
-        const initialVotes = {
-            cr: {},
-            acr: {},
-            votedStudents: [],
-            voterHistory: {}
-        };
-        CANDIDATES.forEach(c => {
-            initialVotes.cr[c.id] = 0;
-            initialVotes.acr[c.id] = 0;
-        });
-        localStorage.setItem('votes', JSON.stringify(initialVotes));
-        console.log('✅ System initialized with 32 students');
+    votesRef.once('value', (snapshot) => {
+        if (!snapshot.exists()) {
+            const initialVotes = {
+                cr: {},
+                acr: {},
+                votedStudents: [], // will store as object map for Firebase safety
+                voterHistory: {}
+            };
+            CANDIDATES.forEach(c => {
+                initialVotes.cr[c.id] = 0;
+                initialVotes.acr[c.id] = 0;
+            });
+            votesRef.set(initialVotes);
+            console.log('✅ System initialized with 32 students (Firebase)');
+        }
         console.log('🔒 Double-vote protection: ENABLED');
-    }
+    });
+
+    // Keep a live local cache updated whenever Firebase data changes
+    votesRef.on('value', (snapshot) => {
+        currentVotesData = snapshot.val() || { cr: {}, acr: {}, votedStudents: [], voterHistory: {} };
+    });
+}
+
+// Helper: votedStudents may come back as array or object from Firebase — normalize to array
+function getVotedList() {
+    if (!currentVotesData || !currentVotesData.votedStudents) return [];
+    return Array.isArray(currentVotesData.votedStudents)
+        ? currentVotesData.votedStudents
+        : Object.values(currentVotesData.votedStudents);
 }
 
 // ===== LOGIN =====
@@ -91,37 +121,42 @@ function login() {
         return;
     }
 
-    const votesData = JSON.parse(localStorage.getItem('votes'));
-    
-    // Check if already voted
-    if (votesData.votedStudents.includes(id)) {
-        messageDiv.className = 'message error';
-        messageDiv.textContent = `❌ SECURITY: ${student.name} has already voted! One vote per student.`;
-        console.warn(`🔒 ${student.name} (${id}) attempted to vote again`);
-        return;
-    }
+    // Check if already voted (reads fresh from Firebase to avoid race conditions)
+    votesRef.once('value', (snapshot) => {
+        const votesData = snapshot.val() || { votedStudents: [] };
+        const votedList = Array.isArray(votesData.votedStudents)
+            ? votesData.votedStudents
+            : Object.values(votesData.votedStudents || {});
 
-    // Login success
-    currentUser = student;
-    document.getElementById('loginSection').style.display = 'none';
-    document.getElementById('votingSection').style.display = 'block';
-    document.getElementById('welcomeUser').innerHTML = `
-        👋 Welcome, <strong>${student.name}</strong> (ID: ${student.id})
-        <span class="security-badge">🔒 Secure Session</span>
-    `;
-    messageDiv.textContent = '';
-    messageDiv.className = 'message';
+        if (votedList.includes(id)) {
+            messageDiv.className = 'message error';
+            messageDiv.textContent = `❌ SECURITY: ${student.name} has already voted! One vote per student.`;
+            console.warn(`🔒 ${student.name} (${id}) attempted to vote again`);
+            return;
+        }
 
-    loadCandidates('cr');
-    loadCandidates('acr');
-    console.log(`✅ ${student.name} logged in at ${new Date().toLocaleString()}`);
+        // Login success
+        currentUser = student;
+        document.getElementById('loginSection').style.display = 'none';
+        document.getElementById('votingSection').style.display = 'block';
+        document.getElementById('welcomeUser').innerHTML = `
+            👋 Welcome, <strong>${student.name}</strong> (ID: ${student.id})
+            <span class="security-badge">🔒 Secure Session</span>
+        `;
+        messageDiv.textContent = '';
+        messageDiv.className = 'message';
+
+        loadCandidates('cr');
+        loadCandidates('acr');
+        console.log(`✅ ${student.name} logged in at ${new Date().toLocaleString()}`);
+    });
 }
 
 // ===== LOAD CANDIDATES (Show Names Only) =====
 function loadCandidates(position) {
     const container = document.getElementById(`${position}Candidates`);
     const currentUserId = currentUser ? currentUser.id : null;
-    
+
     container.innerHTML = CANDIDATES.map(c => {
         const isSelf = c.id === currentUserId;
         const student = STUDENTS.find(s => s.id === c.id);
@@ -179,43 +214,77 @@ function submitVote() {
         return;
     }
 
-    const votesData = JSON.parse(localStorage.getItem('votes'));
-    if (votesData.votedStudents.includes(currentUser.id)) {
-        messageDiv.className = 'message error';
-        messageDiv.textContent = '❌ SECURITY: You have already voted!';
-        return;
-    }
+    // Use a Firebase transaction so two simultaneous votes can never both slip through
+    votesRef.transaction((votesData) => {
+        if (!votesData) {
+            votesData = { cr: {}, acr: {}, votedStudents: [], voterHistory: {} };
+        }
+        const votedList = Array.isArray(votesData.votedStudents)
+            ? votesData.votedStudents
+            : Object.values(votesData.votedStudents || {});
 
-    const crCandidate = STUDENTS.find(s => s.id === selectedCR);
-    const acrCandidate = STUDENTS.find(s => s.id === selectedACR);
+        if (votedList.includes(currentUser.id)) {
+            // Abort transaction — already voted (return same data unchanged)
+            return votesData;
+        }
 
-    // Record vote
-    votesData.cr[selectedCR] = (votesData.cr[selectedCR] || 0) + 1;
-    votesData.acr[selectedACR] = (votesData.acr[selectedACR] || 0) + 1;
-    votesData.votedStudents.push(currentUser.id);
-    votesData.voterHistory[currentUser.id] = {
-        voterName: currentUser.name,
-        votedForCR: crCandidate.name,
-        votedForACR: acrCandidate.name,
-        timestamp: new Date().toISOString()
-    };
-    
-    localStorage.setItem('votes', JSON.stringify(votesData));
+        const crCandidate = STUDENTS.find(s => s.id === selectedCR);
+        const acrCandidate = STUDENTS.find(s => s.id === selectedACR);
 
-    let successMsg = `✅ VOTE RECORDED!<br>`;
-    successMsg += `📌 CR: <strong>${crCandidate.name}</strong><br>`;
-    successMsg += `📌 ACR: <strong>${acrCandidate.name}</strong>`;
-    messageDiv.className = 'message success';
-    messageDiv.innerHTML = successMsg;
+        votesData.cr = votesData.cr || {};
+        votesData.acr = votesData.acr || {};
+        votesData.cr[selectedCR] = (votesData.cr[selectedCR] || 0) + 1;
+        votesData.acr[selectedACR] = (votesData.acr[selectedACR] || 0) + 1;
 
-    console.log(`✅ ${currentUser.name} voted for CR: ${crCandidate.name}, ACR: ${acrCandidate.name}`);
+        votedList.push(currentUser.id);
+        votesData.votedStudents = votedList;
 
-    document.querySelectorAll('.candidate-card').forEach(card => {
-        card.style.pointerEvents = 'none';
-        card.style.opacity = '0.6';
-        card.classList.add('disabled');
+        votesData.voterHistory = votesData.voterHistory || {};
+        votesData.voterHistory[currentUser.id] = {
+            voterName: currentUser.name,
+            votedForCR: crCandidate.name,
+            votedForACR: acrCandidate.name,
+            timestamp: new Date().toISOString()
+        };
+
+        return votesData;
+    }, (error, committed, snapshot) => {
+        if (error) {
+            messageDiv.className = 'message error';
+            messageDiv.textContent = '❌ Error saving vote. Please try again.';
+            console.error(error);
+            return;
+        }
+
+        const finalData = snapshot.val();
+        const votedList = Array.isArray(finalData.votedStudents)
+            ? finalData.votedStudents
+            : Object.values(finalData.votedStudents || {});
+
+        if (!votedList.includes(currentUser.id) || !finalData.voterHistory[currentUser.id]) {
+            messageDiv.className = 'message error';
+            messageDiv.textContent = '❌ SECURITY: You have already voted!';
+            return;
+        }
+
+        const crCandidate = STUDENTS.find(s => s.id === selectedCR);
+        const acrCandidate = STUDENTS.find(s => s.id === selectedACR);
+
+        let successMsg = `✅ VOTE RECORDED!<br>`;
+        successMsg += `📌 CR: <strong>${crCandidate.name}</strong><br>`;
+        successMsg += `📌 ACR: <strong>${acrCandidate.name}</strong>`;
+        messageDiv.className = 'message success';
+        messageDiv.innerHTML = successMsg;
+
+        console.log(`✅ ${currentUser.name} voted for CR: ${crCandidate.name}, ACR: ${acrCandidate.name}`);
+
+        document.querySelectorAll('.candidate-card').forEach(card => {
+            card.style.pointerEvents = 'none';
+            card.style.opacity = '0.6';
+            card.classList.add('disabled');
+        });
+        document.getElementById('submitBtn').disabled = true;
     });
-    document.getElementById('submitBtn').disabled = true;
 }
 
 // ===== LOGOUT =====
@@ -239,78 +308,85 @@ function logout() {
 
 // ===== SHOW RESULTS =====
 function showResults() {
-    const votesData = JSON.parse(localStorage.getItem('votes'));
-    const resultsDiv = document.getElementById('results');
+    votesRef.once('value', (snapshot) => {
+        const votesData = snapshot.val() || { cr: {}, acr: {}, votedStudents: [] };
+        const resultsDiv = document.getElementById('results');
 
-    let crWinner = null, crMaxVotes = -1;
-    let acrWinner = null, acrMaxVotes = -1;
+        let crWinner = null, crMaxVotes = -1;
+        let acrWinner = null, acrMaxVotes = -1;
 
-    CANDIDATES.forEach(c => {
-        const crVotes = votesData.cr[c.id] || 0;
-        const acrVotes = votesData.acr[c.id] || 0;
-        if (crVotes > crMaxVotes) {
-            crMaxVotes = crVotes;
-            crWinner = c;
+        CANDIDATES.forEach(c => {
+            const crVotes = (votesData.cr && votesData.cr[c.id]) || 0;
+            const acrVotes = (votesData.acr && votesData.acr[c.id]) || 0;
+            if (crVotes > crMaxVotes) {
+                crMaxVotes = crVotes;
+                crWinner = c;
+            }
+            if (acrVotes > acrMaxVotes) {
+                acrMaxVotes = acrVotes;
+                acrWinner = c;
+            }
+        });
+
+        const votedList = Array.isArray(votesData.votedStudents)
+            ? votesData.votedStudents
+            : Object.values(votesData.votedStudents || {});
+        const totalVotes = votedList.length;
+        const remainingVoters = 32 - totalVotes;
+
+        let html = `<h4>📊 Election Results</h4>`;
+        html += `<div class="result-item" style="background:#e8f0fe;border-left-color:#667eea;">
+            <strong>📌 Voter Turnout:</strong> ${totalVotes}/32 (${Math.round(totalVotes/32*100)}%)
+            ${remainingVoters > 0 ? `- ${remainingVoters} haven't voted` : ' 🎉 ALL VOTED!'}
+        </div>`;
+
+        if (totalVotes > 0 && crWinner && acrWinner) {
+            const crStudent = STUDENTS.find(s => s.id === crWinner.id);
+            const acrStudent = STUDENTS.find(s => s.id === acrWinner.id);
+            html += `<div class="result-item winner">🏆 <strong>CR Winner:</strong> ${crStudent.name} (ID: ${crWinner.id}) - ${crMaxVotes} votes</div>`;
+            html += `<div class="result-item winner">🏆 <strong>ACR Winner:</strong> ${acrStudent.name} (ID: ${acrWinner.id}) - ${acrMaxVotes} votes</div>`;
         }
-        if (acrVotes > acrMaxVotes) {
-            acrMaxVotes = acrVotes;
-            acrWinner = c;
-        }
+
+        html += `<h4 style="margin-top:20px;">📋 Full Vote Breakdown</h4>`;
+        CANDIDATES.forEach(c => {
+            const crVotes = (votesData.cr && votesData.cr[c.id]) || 0;
+            const acrVotes = (votesData.acr && votesData.acr[c.id]) || 0;
+            if (crVotes > 0 || acrVotes > 0) {
+                const student = STUDENTS.find(s => s.id === c.id);
+                html += `<div class="result-item">${student.name} → CR: ${crVotes} | ACR: ${acrVotes}</div>`;
+            }
+        });
+
+        resultsDiv.innerHTML = html;
     });
-
-    const totalVotes = votesData.votedStudents.length;
-    const remainingVoters = 32 - totalVotes;
-
-    let html = `<h4>📊 Election Results</h4>`;
-    html += `<div class="result-item" style="background:#e8f0fe;border-left-color:#667eea;">
-        <strong>📌 Voter Turnout:</strong> ${totalVotes}/32 (${Math.round(totalVotes/32*100)}%)
-        ${remainingVoters > 0 ? `- ${remainingVoters} haven't voted` : ' 🎉 ALL VOTED!'}
-    </div>`;
-    
-    if (totalVotes > 0) {
-        const crStudent = STUDENTS.find(s => s.id === crWinner.id);
-        const acrStudent = STUDENTS.find(s => s.id === acrWinner.id);
-        html += `<div class="result-item winner">🏆 <strong>CR Winner:</strong> ${crStudent.name} (ID: ${crWinner.id}) - ${crMaxVotes} votes</div>`;
-        html += `<div class="result-item winner">🏆 <strong>ACR Winner:</strong> ${acrStudent.name} (ID: ${acrWinner.id}) - ${acrMaxVotes} votes</div>`;
-    }
-
-    // Full breakdown
-    html += `<h4 style="margin-top:20px;">📋 Full Vote Breakdown</h4>`;
-    CANDIDATES.forEach(c => {
-        const crVotes = votesData.cr[c.id] || 0;
-        const acrVotes = votesData.acr[c.id] || 0;
-        if (crVotes > 0 || acrVotes > 0) {
-            const student = STUDENTS.find(s => s.id === c.id);
-            html += `<div class="result-item">${student.name} → CR: ${crVotes} | ACR: ${acrVotes}</div>`;
-        }
-    });
-
-    resultsDiv.innerHTML = html;
 }
 
 // ===== EXPORT DATA =====
 function exportData() {
-    const votesData = JSON.parse(localStorage.getItem('votes'));
-    const dataStr = JSON.stringify(votesData, null, 2);
-    const blob = new Blob([dataStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `voting_data_${new Date().toISOString().slice(0,10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    alert('📥 Data exported successfully!');
+    votesRef.once('value', (snapshot) => {
+        const votesData = snapshot.val();
+        const dataStr = JSON.stringify(votesData, null, 2);
+        const blob = new Blob([dataStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `voting_data_${new Date().toISOString().slice(0,10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        alert('📥 Data exported successfully!');
+    });
 }
 
 // ===== RESET SYSTEM =====
 function resetSystem() {
     if (confirm('⚠️ ARE YOU SURE? This will delete ALL votes permanently!')) {
         if (confirm('🔒 FINAL WARNING: All voting data will be deleted. Continue?')) {
-            localStorage.removeItem('votes');
-            initializeSystem();
-            document.getElementById('results').innerHTML = '<p style="color:green;">✅ System has been reset</p>';
-            logout();
-            alert('🔄 System reset successfully!');
+            votesRef.remove(() => {
+                initializeSystem();
+                document.getElementById('results').innerHTML = '<p style="color:green;">✅ System has been reset</p>';
+                logout();
+                alert('🔄 System reset successfully!');
+            });
         }
     }
 }
@@ -323,3 +399,8 @@ document.addEventListener('keydown', function(e) {
         }
     }
 });
+
+// Start listening for live data as soon as the script loads
+initializeSystem();
+
+ 
