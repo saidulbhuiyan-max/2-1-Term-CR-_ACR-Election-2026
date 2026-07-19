@@ -364,6 +364,11 @@ function showResults() {
 
 // ===== EXPORT DATA =====
 function exportData() {
+    const adminPass = prompt('🔐 Enter admin password to export data:');
+    if (adminPass !== 'Bhuiyan@322') {
+        alert('❌ Wrong admin password! Export cancelled.');
+        return;
+    }
     votesRef.once('value', (snapshot) => {
         const votesData = snapshot.val();
         const dataStr = JSON.stringify(votesData, null, 2);
@@ -380,6 +385,11 @@ function exportData() {
 
 // ===== RESET SYSTEM =====
 function resetSystem() {
+    const adminPass = prompt('🔐 Enter admin password to reset:');
+    if (adminPass !== 'Bhuiyan@322') {
+        alert('❌ Wrong admin password! Reset cancelled.');
+        return;
+    }
     if (confirm('⚠️ ARE YOU SURE? This will delete ALL votes permanently!')) {
         if (confirm('🔒 FINAL WARNING: All voting data will be deleted. Continue?')) {
             votesRef.remove(() => {
