@@ -1,4 +1,5 @@
 // ===== FIREBASE SETUP =====
+// ⬇️ এই config টা আপনার Firebase project থেকে বসাতে হবে (নিচের instructions দেখুন)
 const firebaseConfig = {
   apiKey: "AIzaSyD6o-x1jbn0TyGc29NeIf_pqVIBYx0rR7g",
   authDomain: "vote-casting-project.firebaseapp.com",
@@ -139,7 +140,7 @@ function login() {
         currentUser = student;
         document.getElementById('loginSection').style.display = 'none';
         document.getElementById('votingSection').style.display = 'block';
-        document.getElementById('welcomeUser').innerHTML = `
+        document.getElementById('welcomeFutureChemist').innerHTML = `
             👋 Welcome, <strong>${student.name}</strong> (ID: ${student.id})
             <span class="security-badge">🔒 Secure Session</span>
         `;
@@ -402,5 +403,3 @@ document.addEventListener('keydown', function(e) {
 
 // Start listening for live data as soon as the script loads
 initializeSystem();
-
- 
